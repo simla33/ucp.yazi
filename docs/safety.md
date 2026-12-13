@@ -10,6 +10,8 @@ Selected and yanked entries are Yazi `File` objects. External copy checks each e
 
 Text filenames may contain subdirectories, but absolute paths and `.`/`..` components are rejected.
 
+The transfer guarantees below apply to ucp's external pastes into local directories. Native cuts and pastes into SFTP/VFS directories use Yazi's behavior and the destination provider's guarantees instead.
+
 ## Links and overlapping paths
 
 - Source symlinks are copied **as links**, including dangling links and directory links with a trailing slash. A directory symlink is not recursively dereferenced. Empty directories are retained.
@@ -45,7 +47,7 @@ Cancelling a batch does not undo already completed transfers. The current and un
 
 Cancelled, skipped, failed, and partially completed external pastes preserve the native yank. Only a completely successful external paste clears the unchanged original yank. Yazi owns the lifecycle of native fallback copy/cut operations.
 
-A retained yank does not override ucp's usual external-clipboard precedence. Use Yazi's built-in `paste` action when you explicitly want that yank.
+In local directories, a retained copy yank does not override ucp's usual external-clipboard precedence. Use Yazi's built-in `paste` action when you explicitly want that yank.
 
 ## Windows
 

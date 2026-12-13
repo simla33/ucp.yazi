@@ -71,17 +71,21 @@ External copy refuses SFTP/VFS selections without changing the clipboard. Real S
 2. Open a local directory and use Yazi's native `paste`, for example the optional [Ctrl-P binding](#native-yazi-keys).
 3. Select the downloaded files and press `y` to copy them to desktop apps.
 
+To paste **into** an SFTP/VFS directory, copy or cut files in Yazi first, then press `p` there. ucp delegates to Yazi's native paste, even when the clipboard contains other data. The destination provider must support writing. Without a native yank, external files, images, and text can only be pasted into a local directory.
+
 There is no hidden download cache or automatic remote export. The local download remains yours to keep or remove.
 
 **Transport warning:** Yazi 26.9.1's [SFTP handler accepts the server key unconditionally](https://github.com/sxyazi/yazi/blob/v26.9.1/yazi-vfs/src/engine/sftp/conn.rs#L19-L28). ucp does not add host authentication. Do not treat a successful download as proof of the server's identity; use a transport with host-key verification, such as a properly configured SSHFS mount, for security-sensitive transfers.
 
 ## Flatpak file copying
 
-When **Python 3, PyGObject, GTK 4, X11/Xwayland, and the FileTransfer portal** are available, ucp automatically offers both ordinary file URIs and a portal transfer key. No extra keybinding or filesystem override is needed. `ucp doctor` lists `application/vnd.portal.filetransfer` when that offer is active.
+In an **X11 session**, when **Python 3, PyGObject, GTK 4, and the FileTransfer portal** are available, ucp automatically offers both ordinary file URIs and a portal transfer key. No extra keybinding or filesystem override is needed. `ucp doctor` lists `application/vnd.portal.filetransfer` when that offer is active.
 
-The helper registers regular files/directories for **read-only** portal access, stays alive while it owns the clipboard, allows repeated paste, and closes the transfer when ownership changes. Symlinks, special files, or unavailable dependencies use the existing URI backend instead. Pure Wayland without Xwayland retains `wl-copy`; this optional portal backend requires X11 access.
+The helper registers regular files/directories for **read-only** portal access, stays alive while it owns the clipboard, allows repeated paste, and closes the transfer when ownership changes. Symlinks, special files, or unavailable dependencies use the existing URI backend instead.
 
-A receiver inside Telegram Flatpak 7.0.9 successfully read otherwise inaccessible synthetic files through the portal. [Issue #8](https://github.com/simla33/ucp.yazi/issues/8) remains open because Telegram's actual attachment UI was not tested. No account data or messages were used; Xwayland bridging also needs compositor-specific confirmation.
+Wayland sessions use `wl-copy`, including when Xwayland is available. The optional X11 portal owner is skipped whenever `WAYLAND_DISPLAY` is set: owning the X11 clipboard does not guarantee that Wayland apps can see it. Portal-backed Flatpak copying is therefore unavailable through this helper on Wayland; ordinary file URIs remain available.
+
+A receiver inside Telegram Flatpak 7.0.9 successfully read otherwise inaccessible synthetic files through the portal. [Issue #8](https://github.com/simla33/ucp.yazi/issues/8) remains open because Telegram's actual attachment UI was not tested. No account data or messages were used.
 
 If a particular app still fails, compare the same file from a desktop file manager into that app and report its version and permissions. Do not grant broad filesystem access as a supposed fix. [FileTransfer protocol](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.FileTransfer.html) · [Verification details](development.md#sftp-and-flatpak)
 

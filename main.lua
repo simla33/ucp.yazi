@@ -4,10 +4,11 @@ Universal Copy/Paste for Yazi
     plugin ucp -- copy [notify]
     plugin ucp -- paste [notify]
 
-Native cuts use Yazi's paste command. Otherwise, external file URLs, images,
-and text take precedence over internal copied files. Unsupported clipboard
-data falls back to native yank state. See README.md for collision semantics,
-staging/recovery guarantees, platform requirements, and verification limits.
+Native cuts and pastes into virtual directories use Yazi's paste command.
+In local directories, external file URLs, images, and text take precedence
+over internal copied files. Unsupported clipboard data falls back to native
+yank state. See README.md for collision semantics, staging/recovery guarantees,
+platform requirements, and verification limits.
 ]]
 
 local M = {}
@@ -1276,14 +1277,14 @@ end
 -- Paste Entry BEGIN
 --==============================================================================
 
--- get list of yanked files and if they are cut
+-- Capture native yank and destination kind together before choosing a paste path.
 local yanked_info = ya.sync(function()
 	local paths = {}
 	for _, u in pairs(cx.yanked) do
 		paths[#paths + 1] = tostring(u.url)
 	end
 
-	return paths, cx.yanked.is_cut
+	return paths, cx.yanked.is_cut, cx.active.current.cwd.spec.is_regular
 end)
 
 local function single_paste_result(ok)
@@ -1342,9 +1343,13 @@ function M:paste_entry(job)
 	for _, arg in ipairs(args) do
 		show_notify = show_notify or arg == "notify"
 	end
-	local yanked_files, is_cut = yanked_info()
-	if is_cut then
+	local yanked_files, is_cut, is_local = yanked_info()
+	if is_cut or (not is_local and #yanked_files > 0) then
 		ya.emit("paste", {})
+		return
+	end
+	if not is_local then
+		warn("External paste supports local directories only; yank files in Yazi to paste into virtual directories.")
 		return
 	end
 

@@ -43,7 +43,9 @@ Remove `notify` for fewer notifications; keep `--` when passing multiple argumen
 
 ## Paste behavior
 
-**Native cuts win.** Otherwise, clipboard files, images, then text take priority. With no supported readable clipboard data, ucp uses Yazi's native yank. Text asks for a filename; images use a timestamped name.
+**Native cuts win.** In local directories, clipboard files, images, then text take priority. With no supported readable clipboard data, ucp uses Yazi's native yank. Text asks for a filename; images use a timestamped name.
+
+In SFTP/VFS directories, `p` uses the retained native yank and Yazi's paste support for that destination. With no native yank, ucp warns instead: external clipboard paste supports local directories only.
 
 | Collision key | Action |
 | --- | --- |

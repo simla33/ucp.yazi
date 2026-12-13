@@ -1,5 +1,5 @@
--- Optional Linux/X11 clipboard owner. Xwayland can bridge these MIME offers
--- to Wayland clients; pure Wayland keeps the existing wl-copy backend.
+-- Optional clipboard owner for X11 sessions only. Wayland sessions use wl-copy
+-- directly, with xclip as a fallback; Xwayland ownership may not reach Wayland.
 local M = {}
 
 local OWNER = [=[
@@ -128,6 +128,9 @@ os._exit(0)
 ]=]
 
 function M.copy(content)
+	if os.getenv("WAYLAND_DISPLAY") then
+		return nil, "X11 clipboard portal is unavailable in Wayland sessions"
+	end
 	local child, err = Command("python3"):arg({ "-c", OWNER }):stdin(Command.PIPED):spawn()
 	if not child then
 		return nil, err

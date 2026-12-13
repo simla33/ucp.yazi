@@ -293,10 +293,14 @@ prepend_keymap = [
             path.chmod(mode)
         return path
 
-    def clip(self, data, target="text/uri-list"):
+    def clip(self, data, target="text/uri-list", log=None):
+        # Optional real-owner diagnostics let refusal tests observe selection
+        # requests without substituting a clipboard command or Yazi API.
         p = self.processes.spawn(
-            [envcheck.bin_path("xclip"), "-display", self.env["DISPLAY"], "-selection", "clipboard", "-quiet", "-t", target],
-            stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=self.env,
+            [envcheck.bin_path("xclip"), "-display", self.env["DISPLAY"], "-selection", "clipboard",
+             "-verbose" if log is not None else "-quiet", "-t", target],
+            stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
+            stderr=log if log is not None else subprocess.DEVNULL, env=self.env,
         )
         p.stdin.write(data)
         p.stdin.close()

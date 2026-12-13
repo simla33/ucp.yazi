@@ -1,10 +1,10 @@
-"""Real localhost SFTP selections, refusal safety, and native downloads."""
+"""Real localhost SFTP selections, refusal safety, and native transfers."""
 import re
 import shutil
 import subprocess
 import unittest
 
-from support.integration import IntegrationTest, eventually, tree
+from support.integration import IntegrationTest, PNG, eventually, tree, uri_bytes
 from support.sftp import LocalSftp
 
 
@@ -79,6 +79,110 @@ class SftpTransfers(IntegrationTest):
         self.select_all(3)
         self.refuse_and_native_paste(3, files)
         self.assertTrue((self.dst / "directory" / "empty").is_dir())
+
+    def native_upload(self, cut=False):
+        files = {
+            "O'Brien-ü-文-%25.txt": b"native local upload\0\xff\n",
+            "space name": bytes(range(256)),
+            "directory/nested-ü": b"nested native upload",
+        }
+        for name, data in files.items():
+            self.write(self.src / name, data)
+        (self.src / "directory" / "empty").mkdir()
+        sentinel = self.write(self.sftp.files / "remote-existing", b"keep remote bytes")
+        external = self.write(self.root / "external-source" / "clipboard-only", b"must not upload")
+        source_before = tree(self.src)
+        self.start(self.src)
+        self.select_all(3)
+        if cut:
+            self.yank(cut=True)
+        else:
+            self.begin("copy")
+            self.finish("copy")
+            self.state(lambda s: int(s[3]) == 3 and s[4] == "false",
+                       "ucp copy did not retain the local native yank")
+            self.assertEqual(set(self.clip_read().splitlines()),
+                             set(uri_bytes(sorted(self.src.iterdir())).splitlines()),
+                             "ucp copy did not publish the real local file URIs")
+        # A usable but different external file proves that a virtual destination
+        # must use the retained native yank, not external-clipboard precedence.
+        self.files_clip([external])
+        clipboard_before = self.clip_read()
+        self.cd(self.sftp.url)
+        self.state(lambda s: s[1].startswith(self.sftp.url + "/"),
+                   "real upload destination did not acquire a hover")
+        self.sftp.assert_authenticated()
+        self.begin()
+        self.finish()
+        try:
+            eventually(lambda: all((self.sftp.files / name).read_bytes() == data
+                                   for name, data in files.items())
+                       and (self.sftp.files / "directory" / "empty").is_dir()
+                       and (not cut or not any(self.src.iterdir())),
+                       "native SFTP upload did not reproduce/move source bytes", timeout=20)
+        except AssertionError as exc:
+            raise AssertionError("%s\nsshd:\n%s\nYazi:\n%s" % (
+                exc, self.sftp.diagnostics(), self.yazi.text()[-6000:].decode(errors="replace"))) from exc
+        self.assertEqual(set(p.name for p in self.sftp.files.iterdir()),
+                         {"remote-existing", "O'Brien-ü-文-%25.txt", "space name", "directory"})
+        self.assertEqual(sentinel.read_bytes(), b"keep remote bytes")
+        self.assertTrue((self.sftp.files / "directory" / "empty").is_dir())
+        self.assertFalse((self.sftp.files / external.name).exists())
+        self.assertEqual(external.read_bytes(), b"must not upload")
+        self.assertEqual(self.clip_read(), clipboard_before)
+        self.assertEqual(tree(self.src), {} if cut else source_before)
+        self.no_staging()
+
+    def test_local_ucp_copy_pastes_native_yank_into_sftp_not_external_replacement(self):
+        self.native_upload()
+
+    def test_local_native_cut_pastes_into_sftp_not_external_replacement(self):
+        self.native_upload(cut=True)
+
+    def refuse_external_upload(self, payload, target):
+        self.write(self.sftp.files / "remote-existing", b"remote bytes must survive")
+        before = tree(self.sftp.files)
+        local_before = (tree(self.src), tree(self.dst))
+        requests = self.root / "clipboard-requests.log"
+        with requests.open("wb") as log:
+            self.clip(payload, target, log=log)
+        # clip() checks ownership by requesting the offered target once. Wait
+        # until the real owner records completing that request before comparing.
+        eventually(lambda: b"Waiting for selection request number 2" in requests.read_bytes(),
+                   "clipboard owner did not record its readiness request")
+        self.remote()
+        self.state(lambda s: int(s[3]) == 0, "test requires an empty native yank")
+        requests_before = requests.read_bytes()
+        self.begin()
+        self.finish()
+        # Animated toast frames omit unchanged cells (including spaces).
+        # Observe the warning's visible fragments without replacing ya.notify.
+        self.yazi.wait(re.compile(rb"External\s*paste.*supports\s*local.*directories\s*only",
+                                  re.DOTALL), self.offset)
+        self.state(lambda s: s[0] == self.sftp.url and int(s[3]) == 0,
+                   "external refusal changed the virtual destination or native yank")
+        output = self.yazi.text(self.offset)
+        self.assertNotIn(b"Enter file name", output)
+        self.assertNotIn(b"Overwrite", output)
+        self.assertFalse((self.root / "result").exists(),
+                         "unsupported external destination returned a paste outcome")
+        self.assertEqual(requests.read_bytes(), requests_before,
+                         "virtual-destination refusal probed the real clipboard owner")
+        self.assertEqual(tree(self.sftp.files), before)
+        self.assertEqual((tree(self.src), tree(self.dst)), local_before)
+        self.assertEqual(self.clip_read(target), payload)
+        self.no_staging()
+
+    def test_sftp_without_yank_refuses_file_clipboard_before_reading_it(self):
+        external = self.write(self.root / "external-source" / "clipboard-only", b"must not upload")
+        self.refuse_external_upload(uri_bytes([external]), "text/uri-list")
+        self.assertEqual(external.read_bytes(), b"must not upload")
+
+    def test_sftp_without_yank_refuses_image_clipboard_without_save_prompt(self):
+        self.refuse_external_upload(PNG, "image/png")
+
+    def test_sftp_without_yank_refuses_text_clipboard_without_filename_prompt(self):
+        self.refuse_external_upload("external text\nUnicode: 文\n".encode(), "text/plain")
 
     def test_lua_fs_copy_materializes_actual_remote_hover_without_clipboard_export(self):
         name = "api-download-%25-ü"

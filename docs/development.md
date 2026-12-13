@@ -48,13 +48,15 @@ Portal tests require Python 3, PyGObject, GTK 4, the FileTransfer portal, and an
 UCP_FLATPAK_TESTS=1 python -B -m unittest discover -s tests -p test_portal.py -v
 ```
 
-The default receiver is `org.telegram.desktop`; override it with `UCP_FLATPAK_APP`. Tests run a small GTK receiver inside that sandbox on a private X11 display. They do not start Telegram, use an account, send messages, or grant broad filesystem access. Ordinary tests use an inaccessible session-bus address; only this opt-in connects to the real portal with synthetic files.
+The default receiver is `org.telegram.desktop`; override it with `UCP_FLATPAK_APP`. Tests run a small GTK receiver inside that sandbox on a private X11 display. They do not start Telegram, use an account, send messages, or grant broad filesystem access. Only this opt-in connects to the real session portal; other tests use an inaccessible bus address or a private synthetic FileTransfer service.
 
 
 ## What the suite exercises
 
 - Copy/cut precedence and local search-result exports, with exact clipboard URIs and destination bytes.
+- Native Wayland copy with a simultaneous private X11 display and a synthetic FileTransfer service, plus a real GTK X11 ownership control.
 - Virtual/mixed export refusal using real Yazi URL/File objects with fixture metadata.
+- Native copy/cut uploads into real SFTP destinations despite external clipboard replacement, and file/image/text refusal there without a native yank or clipboard probing.
 - Filename framing, encoded names, traversal escapes, symlinks, empty directories, and private modes.
 - Collision keys, unique names, overwrite/merge behavior, staging failures, and injected final-rename rollback.
 - Retained yank after cancellation, skips, failures, and partial batches; exact top-level outcome counts.
@@ -66,9 +68,9 @@ The harness calls the real plugin entry point and records its returned outcome a
 
 **Native macOS:** automated cases simulate `osascript`/`pbpaste`; they do not execute AppKit/JXA. Alex Cicovic verified single/multi-file Finder copy on macOS 15.6 with Yazi 26.9.1 in [PR #18](https://github.com/simla33/ucp.yazi/pull/18). Native image conversion remains unverified: this environment has no authenticated macOS runner.
 
-**Wayland:** private Sway tests passed for multi-file copy/paste, image/text bytes, cancellation, and CLI metadata. An isolated Hyprland 0.55 startup failed before scenarios could run, including with a render-only device exposed. No Hyprland or Xwayland clipboard-bridge result is claimed.
+**Wayland:** private Sway tests passed for multi-file copy/paste, image/text bytes, cancellation, CLI metadata, and hover/search copy with a simultaneous private X11 display. A private synthetic FileTransfer service makes the real GTK X11 owner available, so the mixed-display tests exercise portal preemption rather than missing-dependency fallback. An isolated Hyprland 0.55 startup failed before scenarios could run, including with a render-only device exposed. No Hyprland or Xwayland clipboard-bridge result is claimed.
 
-**Remote files:** three real-SFTP cases passed: hover/selection export refusal with an unchanged clipboard, native file/directory downloads, and byte-exact Lua `fs.copy`. Automatic remote-to-desktop export is not implemented; use the [local download workflow](troubleshooting.md#remote-files). These tests do not establish SSH host authentication.
+**Remote files:** real-SFTP cases cover hover/selection export refusal with an unchanged clipboard, native file/directory downloads and uploads, byte-exact Lua `fs.copy`, and local-only refusal of external files/images/text without a native yank. Uploads use the retained native copy/cut even when external clipboard data is available. Automatic remote-to-desktop export is not implemented; use the [local download workflow](troubleshooting.md#remote-files). These tests do not establish SSH host authentication.
 
 **Flatpak:** a real GTK receiver inside Telegram Flatpak 7.0.9 read 17 files plus a directory with nested/empty children twice, while the original host paths were inaccessible. Portal paths denied write access; replacing the clipboard invalidated the transfer key. URI fallback preserved symbolic links. This verifies the portal mechanism, not Telegram's attachment UI; [#8](https://github.com/simla33/ucp.yazi/issues/8) remains open for application-level confirmation.
 

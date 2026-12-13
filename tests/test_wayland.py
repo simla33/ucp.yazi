@@ -1,12 +1,130 @@
-"""Real Sway headless clipboard integration; never connects to the user's compositor."""
+"""Private Sway/X11 clipboard integration; never connects to desktop displays or buses."""
+import importlib.util
 import os
 from pathlib import Path
 import shutil
 import stat
 import subprocess
 import sys
+import unittest
 
 from support.integration import IntegrationTest, PNG, REPO, eventually, uri_bytes
+
+
+PORTAL_TARGET = "application/vnd.portal.filetransfer"
+PORTAL_KEY = b"ucp-private-transfer"
+# Only the FileTransfer service is simulated. The production Python owner,
+# GTK clipboard, private X server, Wayland compositor and Yazi are all real.
+PRIVATE_FILETRANSFER = r'''
+import os
+from pathlib import Path
+import sys
+from gi.repository import Gio, GLib
+
+interface = Gio.DBusNodeInfo.new_for_xml("""
+<node>
+  <interface name="org.freedesktop.portal.FileTransfer">
+    <method name="StartTransfer">
+      <arg type="a{sv}" direction="in"/><arg type="s" direction="out"/>
+    </method>
+    <method name="AddFiles">
+      <arg type="s" direction="in"/><arg type="ah" direction="in"/>
+      <arg type="a{sv}" direction="in"/>
+    </method>
+    <method name="StopTransfer"><arg type="s" direction="in"/></method>
+  </interface>
+</node>
+""").interfaces[0]
+connection = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+key = "ucp-private-transfer"
+
+def called(connection, sender, path, interface, method, parameters, invocation):
+    try:
+        args = parameters.unpack()
+        if method == "StartTransfer":
+            assert args[0]["writable"] is False
+            assert args[0]["autostop"] is False
+            invocation.return_value(GLib.Variant("(s)", (key,)))
+            return
+        assert args[0] == key
+        if method == "AddFiles":
+            descriptors = invocation.get_message().get_unix_fd_list()
+            assert args[1]
+            for handle in args[1]:
+                descriptor = descriptors.get(handle)
+                try:
+                    os.fstat(descriptor)
+                finally:
+                    os.close(descriptor)
+        invocation.return_value(GLib.Variant("()", ()))
+    except Exception as error:
+        invocation.return_dbus_error("org.freedesktop.portal.Error.Failed", str(error))
+
+registration = connection.register_object(
+    "/org/freedesktop/portal/documents", interface, called, None, None)
+owner = Gio.bus_own_name_on_connection(
+    connection, "org.freedesktop.portal.Documents", Gio.BusNameOwnerFlags.NONE,
+    lambda *_: Path(sys.argv[1]).write_text("ready"),
+    lambda *_: sys.exit("Private FileTransfer bus name unavailable"))
+GLib.MainLoop().run()
+'''
+
+
+def start_private_filetransfer(test):
+    """Make the real X11 portal owner succeed without using the desktop bus."""
+    if not shutil.which("dbus-daemon") or not importlib.util.find_spec("gi"):
+        test.skipTest("dbus-daemon and PyGObject required for private portal regression")
+    import gi
+    try:
+        gi.require_version("Gtk", "4.0")
+        gi.require_version("Gdk", "4.0")
+    except ValueError as error:
+        test.skipTest("GTK 4 introspection required for private portal regression: " + str(error))
+    address = "unix:path=" + str(test.root / "private-bus")
+    test.env["DBUS_SESSION_BUS_ADDRESS"] = address
+    ready = test.root / "filetransfer-ready"
+    log = test.root / "filetransfer.log"
+    with log.open("wb") as output:
+        bus = test.processes.spawn(
+            [shutil.which("dbus-daemon"), "--session", "--nofork", "--nopidfile",
+             "--address=" + address],
+            env=test.env, stdout=output, stderr=output,
+        )
+
+        def bus_ready():
+            if bus.poll() is not None:
+                raise RuntimeError("private session bus exited: " + log.read_text(errors="replace"))
+            return (test.root / "private-bus").exists()
+
+        eventually(bus_ready, "private session bus socket")
+        service = test.processes.spawn(
+            [sys.executable, "-c", PRIVATE_FILETRANSFER, str(ready)],
+            env=test.env, stdout=output, stderr=output,
+        )
+
+    def service_ready():
+        if service.poll() is not None:
+            raise RuntimeError("private FileTransfer service exited: " + log.read_text(errors="replace"))
+        return ready.exists()
+
+    eventually(service_ready, "private FileTransfer service registration")
+
+
+class X11PortalClipboardTests(IntegrationTest):
+    def test_private_portal_owns_real_x11_clipboard(self):
+        start_private_filetransfer(self)
+        source = self.write(self.src / "X11 'é% portal.txt", b"private X11 portal bytes\0\xff")
+        self.start(self.src)
+        self.begin("copy")
+        self.finish("copy")
+        self.assertEqual(self.clip_read(), uri_bytes([source]))
+        self.assertIn(PORTAL_TARGET.encode(), self.clip_read("TARGETS").splitlines())
+        self.assertEqual(self.clip_read(PORTAL_TARGET), PORTAL_KEY)
+        self.cd(self.dst)
+        self.begin()
+        self.finish()
+        self.assertEqual((self.dst / source.name).read_bytes(), source.read_bytes())
+        self.no_staging()
 
 
 class WaylandClipboardTests(IntegrationTest):
@@ -78,6 +196,38 @@ class WaylandClipboardTests(IntegrationTest):
         self.assertEqual([(self.dst / p.name).read_bytes() for p in sources], [b"one", b"two"])
         self.assertEqual((self.root / "result").read_bytes(), b"2\x000\x000\x00false")
         self.no_staging()
+
+    def _copy_with_successful_x11_portal(self, search):
+        self._start_xvfb()
+        start_private_filetransfer(self)
+        # Xvfb has no Wayland bridge: a successful X11 owner must not preempt
+        # wl-copy. The X11 control above proves that missing portal services
+        # cannot accidentally turn this into an ordinary fallback test.
+        relative = "nested/O'Brien-ü-文-%25.pdf" if search else "O'Brien-ü-文-%25.txt"
+        source = self.write(self.src / relative, b"native Wayland bytes\r\n\0\xff")
+        previous = self.write(self.root / "previous.txt", b"previous clipboard")
+        self.clip(uri_bytes([previous]))
+        self.start(self.src)
+        if search:
+            self.emit("search_do", "pdf", "--via=fd")
+            self.state(lambda s: s[0].startswith("search://") and s[1].startswith("search://"),
+                       "mixed-display search result hover")
+        self.begin("copy")
+        self.finish("copy")
+        self.assertEqual(self.clip_read(), uri_bytes([source]))
+        self.cd(self.dst)
+        self.begin()
+        self.finish()
+        self.assertEqual((self.dst / source.name).read_bytes(), source.read_bytes())
+        self.assertEqual((self.root / "result").read_bytes(), b"1\x000\x000\x00false")
+        self.no_staging()
+
+    def test_hover_copy_with_successful_x11_portal_reaches_wayland(self):
+        self._copy_with_successful_x11_portal(search=False)
+
+    @unittest.skipUnless(shutil.which("fd"), "fd required for real search-view coverage")
+    def test_search_copy_with_successful_x11_portal_reaches_wayland(self):
+        self._copy_with_successful_x11_portal(search=True)
 
     def test_image_text_and_cancel_preserve_native_yank(self):
         saved = self.write(self.src / "native.txt", b"native")
